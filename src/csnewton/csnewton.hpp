@@ -340,6 +340,7 @@ lgmres(Operator&& matvec, Precond&& precon,
         s[0] = Scalar(beta);
 
         int  final_j   = m - 1;
+        int  built     = 0;      // columns of H actually formed this cycle
         bool converged = false;
 
         // ---- Phase 1: standard Arnoldi (inner steps) -------------------------
@@ -365,9 +366,10 @@ lgmres(Operator&& matvec, Precond&& precon,
             generate_givens(H[j + j*ldh], H[(j+1) + j*ldh], cs[j], sn[j]);
             apply_givens(H[j + j*ldh], H[(j+1) + j*ldh], cs[j], sn[j]);
             apply_givens(s[j], s[j + 1], cs[j], sn[j]);
+            built = j + 1;
 
             if (std::abs(s[j + 1]) / normb < tol || h_next == R(0)) {
-                final_j = j; converged = true; break;
+                final_j = j; converged = true; ++total_iters; break;
             }
         }
 
@@ -398,12 +400,17 @@ lgmres(Operator&& matvec, Precond&& precon,
                 generate_givens(H[j + j*ldh], H[(j+1) + j*ldh], cs[j], sn[j]);
                 apply_givens(H[j + j*ldh], H[(j+1) + j*ldh], cs[j], sn[j]);
                 apply_givens(s[j], s[j + 1], cs[j], sn[j]);
+                built = j + 1;
 
                 if (std::abs(s[j + 1]) / normb < tol || h_next == R(0)) {
-                    final_j = j; converged = true; break;
+                    final_j = j; converged = true; ++total_iters; break;
                 }
             }
         }
+
+        // A cycle cut short by max_iter has fewer than m columns: solve with those
+        // only, since the unformed ones have a zero diagonal.
+        if (!converged) final_j = built - 1;
 
         // ---- Solve upper triangular system for y -----------------------------
         std::vector<Scalar> y(s.begin(), s.begin() + final_j + 1);
