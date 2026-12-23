@@ -74,26 +74,45 @@ template<typename T> using Real = typename real_type<T>::type;
     : omp_out += omp_in) initializer(omp_priv = {})
 #endif
 
+// The sums of vec_dot, vec_norm and the residual norm of csnewton are taken in fixed chunks of 4096
+// terms, the chunk sums added in order, instead of an OpenMP reduction, whose result depends on how
+// the terms are shared between the threads.  The iterates of GMRES and LGMRES have the same bits for
+// any number of threads and in a build without OpenMP.
+template<typename S, class Term>
+S ordered_sum(int n, Term&& term)
+{
+    constexpr int chunk = 4096;
+    if (n <= chunk) {
+        S s{};
+        for (int i = 0; i < n; ++i) s += term(i);
+        return s;
+    }
+    const int nc = (n + chunk - 1) / chunk;
+    std::vector<S> part(static_cast<std::size_t>(nc));
+    #pragma omp parallel for schedule(static)
+    for (int c = 0; c < nc; ++c) {
+        const int lo = c * chunk, hi = lo + chunk < n ? lo + chunk : n;
+        S s{};
+        for (int i = lo; i < hi; ++i) s += term(i);
+        part[static_cast<std::size_t>(c)] = s;
+    }
+    S s{};
+    for (int c = 0; c < nc; ++c) s += part[static_cast<std::size_t>(c)];
+    return s;
+}
+
 template<typename Scalar>
 Scalar vec_dot(const std::vector<Scalar>& u, const std::vector<Scalar>& v)
 {
-    Scalar s{};
     const int n = static_cast<int>(u.size());
-#if defined(_OPENMP) && !defined(_MSC_VER)
-    #pragma omp parallel for reduction(+:s) schedule(static)
-#endif
-    for (int i = 0; i < n; ++i) s += my_conj(u[i]) * v[i];
-    return s;
+    return ordered_sum<Scalar>(n, [&](int i) { return my_conj(u[i]) * v[i]; });
 }
 
 template<typename Scalar>
 Real<Scalar> vec_norm(const std::vector<Scalar>& v)
 {
-    Real<Scalar> s{};
     const int n = static_cast<int>(v.size());
-    #pragma omp parallel for reduction(+:s) schedule(static)
-    for (int i = 0; i < n; ++i) s += std::real(my_conj(v[i]) * v[i]);
-    return std::sqrt(s);
+    return std::sqrt(ordered_sum<Real<Scalar>>(n, [&](int i) { return std::real(my_conj(v[i]) * v[i]); }));
 }
 
 template<typename Scalar>
@@ -520,11 +539,8 @@ csnewton(
         throw std::invalid_argument("csnewton: x must be non-empty");
 
     auto l2 = [](const std::vector<double>& v) {
-        double s = 0.0;
         const int m = static_cast<int>(v.size());
-        #pragma omp parallel for reduction(+:s) schedule(static)
-        for (int i = 0; i < m; ++i) s += v[i] * v[i];
-        return std::sqrt(s);
+        return std::sqrt(ordered_sum<double>(m, [&](int i) { return v[i] * v[i]; }));
     };
 
     std::vector<double> Fx = F(x);
