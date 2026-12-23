@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "csnewton"
-version = "1.1.1"
+version = "1.1.2"
 description = "Newton-GMRES/LGMRES solver using the complex-step Jacobian-vector product"
 readme = "README.md"
 license = { file = "LICENSE" }
